@@ -1,5 +1,6 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import thirdPartyNotices from "./scripts/third-party-notices.mjs";
 
 export default defineConfig(({ command }) => {
   // MediaPipe 1.2.2 attempts SDK telemetry without a public opt-out. Enforce
@@ -18,10 +19,17 @@ export default defineConfig(({ command }) => {
     "base-uri 'self'",
     "form-action 'none'",
   ].join("; ");
+  // The npm package of @mediapipe/tasks-vision ships no LICENSE file; the
+  // license text is the upstream repository's LICENSE (Apache-2.0).
+  const notices = thirdPartyNotices({
+    licenseFiles: { "@mediapipe/tasks-vision": "licenses/mediapipe-LICENSE.txt" },
+  });
   return {
     base: "/cpr-pace-coach/",
+    worker: { plugins: () => [notices] },
     plugins: [
       react(),
+      notices,
       {
         name: "on-device-privacy-policy",
         transformIndexHtml() {

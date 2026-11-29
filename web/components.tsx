@@ -464,6 +464,10 @@ export function Footer() {
           >
             ERC 2025 ↗
           </a>
+          <span className="link-divider">·</span>
+          <a href="./THIRD_PARTY_NOTICES.txt" target="_blank" rel="noreferrer">
+            Third-party notices
+          </a>
         </span>
       </div>
     </footer>
