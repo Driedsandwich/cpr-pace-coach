@@ -23,6 +23,7 @@
     "build": "npm run typecheck && tsc -p tsconfig.build.json && node scripts/web-assets.mjs && vite build",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.web.json",
     "test": "vitest run",
+    "test:notices": "node --test scripts/third-party-notices.selftest.mjs scripts/third-party-notices.rebuild.selftest.mjs",
     "eval": "tsx eval/run.ts",
     "schema": "tsx scripts/schema.ts",
     "start": "tsx scripts/demo.ts",

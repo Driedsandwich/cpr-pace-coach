@@ -229,6 +229,8 @@ Sources checked on 2026-11-09:
 
 Original code in this package is **MIT**, see `LICENSE`. Third-party dependencies and any separately obtained models retain their own licenses; MIT here does not relicense them.
 
+The distributed web app emits `THIRD_PARTY_NOTICES.txt` on every build through the Vite plugin in `scripts/third-party-notices.mjs`. It lists the packages actually bundled into the site with their license texts. The npm package of `@mediapipe/tasks-vision` contains no license file, so its entry uses the upstream repository's LICENSE, kept in `licenses/mediapipe-LICENSE.txt`.
+
 ## Validation and remaining work
 
 `npm test` covers synthetic 90/110/130 cpm, noise/spikes, sampling rates, jitter, pauses including leading/trailing stillness, missing points/dropped frames, elbow angles/thresholds/aspect ratios, timestamp/configuration rejection, session boundaries, JSON validation, schema synchronization and both MCP tools over stdio. Reproduce the numerical tables with `npm run eval`; raw unrounded values are retained in `eval/results.json`.
