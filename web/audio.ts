@@ -63,7 +63,11 @@ export function useAudio(running: boolean, cue: string) {
       utterance.voice = localVoice;
       utterance.lang = localVoice.lang;
       utterance.rate = 0.94;
-      utterance.onerror = () => setVoice(false);
+      // Replacing or stopping a cue also reports an error. Only a real failure turns the voice off.
+      utterance.onerror = (event) => {
+        if (event.error !== "interrupted" && event.error !== "canceled")
+          setVoice(false);
+      };
       speechSynthesis.speak(utterance);
     }, 1200);
     return () => {

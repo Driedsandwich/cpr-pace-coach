@@ -228,6 +228,7 @@ export default function App() {
   const importFile = async (file: File) => {
     cleanup();
     setSource("imported_video");
+    setPaused(false);
     setResult(null);
     setLive(initialLive);
     setError("");

@@ -224,3 +224,37 @@ test("result times use the viewer locale and timezone", async ({ browser }) => {
     expect(expected).not.toMatch(/AM|PM/);
   } finally { await context.close(); }
 });
+
+test("importing from a paused practice does not stay marked as paused", async ({ page }) => {
+  await page.route("https://storage.googleapis.com/**", () => {});
+  await page.goto("./");
+  await page.getByRole("button", { name: "Try demo", exact: false }).click();
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Import video", exact: true }).click();
+  await expect(page.getByText("Paused", { exact: true }).first()).toBeVisible();
+  await (await chooser).setFiles({ name: "synthetic.webm", mimeType: "video/webm", buffer: Buffer.from("clip") });
+  await expect(page.getByRole("button", { name: "Cancel analysis" })).toBeVisible();
+  await expect(page.getByText("Paused", { exact: true })).toHaveCount(0);
+});
+
+for (const [reason, stays] of [["interrupted", true], ["canceled", true], ["synthesis-failed", false]] as const) {
+  test(`voice ${stays ? "stays on" : "turns off"} after a speech error: ${reason}`, async ({ page }) => {
+    await page.addInitScript((error) => {
+      let current: { onerror?: (event: { error: string }) => void } | null = null;
+      Object.defineProperty(window, "SpeechSynthesisUtterance", { value: class { onerror = undefined; } });
+      Object.defineProperty(window, "speechSynthesis", { value: {
+        getVoices: () => [{ localService: true, lang: "en-US", name: "Local" }],
+        addEventListener() {}, removeEventListener() {}, cancel() {},
+        speak(utterance: typeof current) { current = utterance; },
+      } });
+      Object.assign(window, { failSpeech: () => { if (!current?.onerror) throw new Error("nothing spoken"); current.onerror({ error }); } });
+    }, reason);
+    await page.clock.install();
+    await page.goto("./");
+    await page.getByRole("button", { name: "Try demo", exact: false }).click();
+    await page.getByRole("button", { name: "Voice off", exact: true }).click();
+    await page.clock.fastForward(3000);
+    await page.evaluate(() => (window as unknown as { failSpeech(): void }).failSpeech());
+    await expect(page.getByRole("button", { name: stays ? "Voice on" : "Voice off", exact: true })).toBeVisible();
+  });
+}
