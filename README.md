@@ -163,7 +163,7 @@ Host the installed package's `node_modules/@mediapipe/tasks-vision/wasm` directo
 
 ```ts
 import { FilesetResolver, PoseLandmarker } from '@mediapipe/tasks-vision';
-import { analyzeVideoFile } from './dist/src/video.js';
+import { analyzeVideoFile } from './src/video.js';
 
 // Local File values supplied by a caller. Use an appropriate synthetic
 // recording or manikin-only footage when validating this integration.
