@@ -97,7 +97,7 @@ Only the recording context stubs the English speech voice list and speech output
 The browser UI imports the TypeScript sources through Vite. Library consumers can use the built exports after `npm run build`:
 
 ```ts
-import { PracticeSession } from './src/session.js';
+import { PracticeSession } from './dist/src/session.js';
 
 const session = new PracticeSession({
   startTimeMs: 0,
@@ -163,7 +163,7 @@ Host the installed package's `node_modules/@mediapipe/tasks-vision/wasm` directo
 
 ```ts
 import { FilesetResolver, PoseLandmarker } from '@mediapipe/tasks-vision';
-import { analyzeVideoFile } from './src/video.js';
+import { analyzeVideoFile } from './dist/src/video.js';
 
 // Local File values supplied by a caller. Use an appropriate synthetic
 // recording or manikin-only footage when validating this integration.
