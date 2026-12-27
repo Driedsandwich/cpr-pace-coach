@@ -151,7 +151,7 @@ Left/right elbow angles are **2D projected angles**, aspect-ratio corrected, in 
 
 Measured: wrist-cycle timing, cadence, interval variability, observable interruptions, a conservative compression-fraction estimate, projected elbow angles and missing-landmark flags.
 
-Not measured: compression depth, force, recoil, hand placement, ventilation, circulation, survival probability or real-world CPR effectiveness. A single uncalibrated camera and estimated pose do not establish metric chest displacement. The official model card also lists metric-accurate depth applications as out of scope. The approximate “40% depth accuracy” figure in the project brief was not verified against an identified original study and is not presented here as an established statistic.
+Not measured: compression depth, force, recoil, hand placement, ventilation, circulation, survival probability or real-world CPR effectiveness. A single uncalibrated camera and estimated pose do not establish metric chest displacement. The official model card also lists metric-accurate depth applications as out of scope.
 
 Camera motion, zoom, perspective, arm occlusion, poor lighting, body translation and unrelated periodic movement can cause errors. This design assumes a stable camera with wrist motion visible along the image's vertical axis and sufficient projected shoulder separation. It is not rotation-invariant. Synthetic data exercise the detector after pose estimation; they do not measure MediaPipe or camera accuracy. Frame quantization alone gives nonzero observed CV for perfectly periodic motion.
 
