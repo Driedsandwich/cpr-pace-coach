@@ -87,6 +87,7 @@ export default function App() {
   useEffect(() => {
     title.current?.focus();
   }, [stage]);
+  // Keep the capture video attached when moving from setup to practice.
   useEffect(() => {
     if (cameraReady && video.current && cameraMount.current)
       cameraMount.current.appendChild(video.current);
@@ -259,6 +260,7 @@ export default function App() {
   const togglePause = () => {
     if (paused) {
       runner.current?.resume();
+      setLive(({ elapsed }) => ({ ...initialLive, elapsed }));
       setPaused(false);
     } else {
       runner.current?.pause();
@@ -581,6 +583,9 @@ export default function App() {
               />
             </div>
             <aside className="pose-card">
+              {source === "camera" && (
+                <div className="sr-only" ref={cameraMount} aria-hidden="true" />
+              )}
               <div className="pose-heading">
                 <h2>Pose preview</h2>
                 <span className="small-dot" />

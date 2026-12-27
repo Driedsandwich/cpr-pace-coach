@@ -3,14 +3,14 @@ import {
   PracticeSession,
   PRACTICE_NOTICE,
   type SessionResult,
-} from "../src/session";
+} from "../src/session.js";
 import {
   DEFAULT_CONFIG,
   type DetectorSnapshot,
   type Landmark,
-} from "../src/detector";
-import { synthesizeDemo } from "../src/synth";
-import { analyzeVideoFile } from "../src/video";
+} from "../src/detector.js";
+import { synthesizeDemo } from "../src/synth.js";
+import { analyzeVideoFile } from "../src/video.js";
 
 export type Source = "demo" | "camera" | "imported_video";
 export const MODEL_URL =
@@ -120,10 +120,14 @@ export class LivePractice {
   private frames = synthesizeDemo().frames;
   private index = 0;
   private raf = 0;
+  private cameraFrameRequest: number | null = null;
   private offset = 0;
   private anchor = 0;
   private lastFrame = -1;
-  private lastMediaTime = -1;
+  private lastMediaMs = -Infinity;
+  private cameraMediaOrigin: number | null = null;
+  private cameraSessionOrigin = 0;
+  private lastCameraFrameAt = 0;
   private pausedAt = 0;
   private pausedMs = 0;
   private stopped = false;
@@ -146,6 +150,15 @@ export class LivePractice {
   start() {
     this.playing = true;
     this.anchor = performance.now();
+    if (this.source === "camera" && this.video) {
+      this.cameraMediaOrigin = this.video.currentTime * 1000;
+      this.cameraSessionOrigin = this.offset;
+      this.lastCameraFrameAt = this.offset;
+      this.lastMediaMs = -Infinity;
+      if (this.video.requestVideoFrameCallback) {
+        this.cameraFrameRequest = this.video.requestVideoFrameCallback(this.cameraTick);
+      }
+    }
     this.raf = requestAnimationFrame(this.tick);
   }
   private elapsed() {
@@ -154,13 +167,57 @@ export class LivePractice {
       this.offset + (this.playing ? performance.now() - this.anchor : 0),
     );
   }
+  private publish(snapshot: DetectorSnapshot, landmarks: readonly Landmark[], elapsed: number) {
+    if (elapsed - this.lastPublish >= 60 || elapsed === 120000) {
+      this.onFrame({ snapshot, landmarks, elapsed });
+      this.lastPublish = elapsed;
+    }
+  }
+  private cameraTick: VideoFrameRequestCallback = (_now, { mediaTime }) => {
+    this.cameraFrameRequest = null;
+    if (this.stopped || !this.playing || !this.video) return;
+    try {
+      this.readCameraFrame(mediaTime, this.elapsed());
+      this.cameraFrameRequest = this.video.requestVideoFrameCallback(this.cameraTick);
+    } catch (e) {
+      this.trackingError(e);
+    }
+  };
+  private readCameraFrame(mediaTime: number, elapsed: number) {
+    if (!this.video || !this.pose) return;
+    const mediaMs = mediaTime * 1000;
+    const mediaDelta = mediaMs - this.lastMediaMs;
+    const restarted = this.cameraMediaOrigin === null && mediaDelta < 0;
+    // A 30 Hz stream can alternate between 33,333 and 33,334 microseconds.
+    if (!restarted && mediaDelta < 1000 / 30 - 0.001) return;
+    if (this.cameraMediaOrigin === null) {
+      this.cameraMediaOrigin = mediaMs;
+      this.cameraSessionOrigin = elapsed;
+    }
+    // Measure motion on the video clock. Rendering and inference can run late.
+    // Drop conversion noise at exact cadence boundaries, keeping microsecond precision.
+    const mediaElapsed = Math.round((mediaMs - this.cameraMediaOrigin) * 1000) / 1000;
+    const timestampMs = Math.min(elapsed, this.cameraSessionOrigin + mediaElapsed);
+    if (timestampMs <= this.lastFrame || timestampMs < 0) return;
+    const result = this.pose.detectForVideo(this.video, performance.now());
+    const landmarks = result.landmarks.length === 1 ? result.landmarks[0]! : [];
+    const snapshot = this.session.addFrame({ timestampMs, landmarks });
+    this.lastMediaMs = mediaMs;
+    this.lastFrame = timestampMs;
+    this.lastCameraFrameAt = elapsed;
+    this.publish(snapshot, landmarks, elapsed);
+  }
+  private trackingError(error: unknown) {
+    this.pause();
+    this.onError(error instanceof Error ? error.message : "Camera tracking stopped.");
+  }
   private tick = () => {
     if (this.stopped || !this.playing) return;
     const elapsed = this.elapsed();
     try {
-      let snapshot: DetectorSnapshot | null = null;
-      let landmarks: readonly Landmark[] = [];
       if (this.source === "demo") {
+        let snapshot: DetectorSnapshot | null = null;
+        let landmarks: readonly Landmark[] = [];
         while (
           this.index < this.frames.length &&
           this.frames[this.index]!.timestampMs <= elapsed
@@ -171,34 +228,21 @@ export class LivePractice {
           this.lastFrame = frame.timestampMs;
           landmarks = frame.landmarks;
         }
-      } else if (
-        this.video &&
-        this.pose &&
-        elapsed - this.lastFrame >= 1000 / 30 &&
-        ((this.video.readyState >= 2 &&
-          this.video.currentTime !== this.lastMediaTime) ||
-          elapsed - this.lastFrame > 250)
-      ) {
-        if (
-          this.video.readyState >= 2 &&
-          this.video.currentTime !== this.lastMediaTime
-        ) {
-          this.lastMediaTime = this.video.currentTime;
-          const result = this.pose.detectForVideo(
-            this.video,
-            performance.now(),
-          );
-          landmarks = result.landmarks.length === 1 ? result.landmarks[0]! : [];
+        if (snapshot) this.publish(snapshot, landmarks, elapsed);
+      } else {
+        if (this.video && !this.video.requestVideoFrameCallback && this.video.readyState >= 2) {
+          this.readCameraFrame(this.video.currentTime, elapsed);
         }
-        snapshot = this.session.addFrame({ timestampMs: elapsed, landmarks });
-        this.lastFrame = elapsed;
-      }
-      if (
-        snapshot &&
-        (elapsed - this.lastPublish >= 60 || elapsed === 120000)
-      ) {
-        this.onFrame({ snapshot, landmarks, elapsed });
-        this.lastPublish = elapsed;
+        if (
+          elapsed - this.lastCameraFrameAt > this.session.detector.config.maxFrameGapMs &&
+          elapsed > this.lastFrame
+        ) {
+          const snapshot = this.session.addFrame({ timestampMs: elapsed, landmarks: [] });
+          this.lastFrame = elapsed;
+          this.lastCameraFrameAt = elapsed;
+          this.cameraMediaOrigin = null;
+          this.publish(snapshot, [], elapsed);
+        }
       }
       if (elapsed >= 120000) {
         this.finish();
@@ -206,20 +250,28 @@ export class LivePractice {
       }
       this.raf = requestAnimationFrame(this.tick);
     } catch (e) {
-      this.pause();
-      this.onError(e instanceof Error ? e.message : "Camera tracking stopped.");
+      this.trackingError(e);
     }
   };
+  private cancelFrames() {
+    cancelAnimationFrame(this.raf);
+    if (this.cameraFrameRequest !== null) {
+      this.video?.cancelVideoFrameCallback(this.cameraFrameRequest);
+      this.cameraFrameRequest = null;
+    }
+  }
   pause() {
     if (!this.playing || this.stopped) return;
     this.offset = this.elapsed();
     this.playing = false;
-    cancelAnimationFrame(this.raf);
+    this.cancelFrames();
     this.pausedAt = performance.now();
     // Split the observed run: no interval across a user pause can become a compression or hands-off gap.
     if (this.offset > this.lastFrame && this.offset < 120000) {
       this.session.addFrame({ timestampMs: this.offset, landmarks: [] });
       this.lastFrame = this.offset;
+    } else if (this.offset === this.lastFrame) {
+      this.session.detector.endObservation();
     }
   }
   resume() {
@@ -245,7 +297,7 @@ export class LivePractice {
   dispose() {
     this.stopped = true;
     this.playing = false;
-    cancelAnimationFrame(this.raf);
+    this.cancelFrames();
   }
 }
 export async function importPractice(

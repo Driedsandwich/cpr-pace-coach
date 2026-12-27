@@ -103,6 +103,11 @@ export class CompressionDetector {
   private resetSignal(): void {
     this.raw = []; this.filtered = null; this.extreme = null; this.recent = []; this.direction = 'up';
   }
+  /** End the current observation without adding a frame or changing its timestamp. */
+  endObservation(): void {
+    this.current = null; this.resetSignal(); this.angles = noElbows();
+    this.missing = true; this.missingIds = [...IDS]; this.badGeometry = false;
+  }
   update(frame: PoseFrame): DetectorSnapshot {
     const t = frame.timestampMs, c = this.config;
     if (!Number.isFinite(t) || t < c.startTimeMs || (this.lastTime !== null && t <= this.lastTime))
