@@ -25,9 +25,17 @@ export function useAudio(running: boolean, cue: string) {
   useEffect(() => {
     if (!metronome || !running || !context.current) return;
     const ctx = context.current;
+    const period = 60 / 110;
     let next = ctx.currentTime + 0.05;
     const schedule = () => {
-      while (next < ctx.currentTime + 0.1) {
+      const now = ctx.currentTime;
+      // After a timer stall, start at the next beat on the original grid.
+      if (next < now) {
+        // Allow a nanosecond of roundoff when a beat is due exactly now.
+        const skipped = Math.ceil((now - next - 1e-9) / period);
+        next = Math.max(now, next + skipped * period);
+      }
+      while (next < now + 0.1) {
         const oscillator = ctx.createOscillator();
         const gain = ctx.createGain();
         oscillator.frequency.value = 800;
@@ -38,7 +46,7 @@ export function useAudio(running: boolean, cue: string) {
         gain.connect(ctx.destination);
         oscillator.start(next);
         oscillator.stop(next + 0.05);
-        next += 60 / 110;
+        next += period;
       }
     };
     schedule();
