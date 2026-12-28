@@ -30,30 +30,35 @@ export class PracticeSession {
     const start = this.detector.config.startTimeMs;
     const limit = start + this.durationMs;
     if (endMs < this.lastTime || endMs < start || endMs > limit) throw new RangeError('Invalid session end');
+    const rawElapsed = endMs - start;
     // A fractional origin can round the absolute endpoint when added to the duration.
-    const relativeMs = (time: number) => {
-      if (time === start) return 0;
-      if (time === limit) return this.durationMs;
-      const delta = time - start;
-      // Subtraction can also round the last instant before the limit up to two minutes.
-      return delta === this.durationMs ? this.durationMs - (limit - time) : delta;
-    };
+    // Subtraction can also round the last instant before the limit up to two minutes.
+    let elapsed = rawElapsed;
+    if (endMs === limit && endMs !== start) elapsed = this.durationMs;
+    else if (rawElapsed === this.durationMs) elapsed -= limit - endMs;
     const s = this.detector.snapshot(endMs), intervals = this.detector.validIntervalsMs;
     const inTarget = intervals.filter(dt => 60000 / dt >= 100 - 1e-8 && 60000 / dt <= 120 + 1e-8).length;
-    const elapsed = relativeMs(endMs);
     // Keep totals covering the entire session on the same timebase as durationMs.
-    const spanMs = (ms: number) => ms === endMs - start ? elapsed : ms;
+    const spanMs = (ms: number) => ms === rawElapsed ? elapsed : ms;
+    const observedMs = spanMs(s.observedMs);
+    const armObservedMs = spanMs(s.armObservedMs), bothStraightMs = spanMs(s.armsStraightMs);
+    const pauses = s.pauses.map(p => ({
+      startMs: p.startMs - start,
+      // Preserve the measured length of a partial pause when the session endpoint rounds.
+      endMs: p.startMs === start && p.endMs === endMs ? elapsed : Math.min(p.endMs - start, elapsed),
+      durationMs: spanMs(p.durationMs),
+    }));
     const json = parseSessionResult({
       schemaVersion: '1.0', purpose: 'practice-only', plannedDurationMs: this.durationMs,
       durationMs: elapsed, completed: elapsed === this.durationMs, compressionCount: s.compressionCount,
       rate: { targetMinCpm: 100, targetMaxCpm: 120, evaluableCount: intervals.length, inTargetCount: inTarget,
         inTargetFraction: intervals.length ? inTarget / intervals.length : null, averageCpm: s.averageRateCpm, rhythmCv: s.rhythmCv },
-      pauses: { thresholdMs: 2000, count: s.pauses.length, totalMs: spanMs(s.pauseMs),
-        intervals: s.pauses.map(p => ({ startMs: relativeMs(p.startMs), endMs: relativeMs(p.endMs), durationMs: spanMs(p.durationMs) })) },
-      activity: { observedMs: spanMs(s.observedMs), unknownMs: spanMs(s.unknownMs), activeMs: s.activeMs,
-        chestCompressionFraction: s.chestCompressionFraction, observedCompressionFraction: s.observedCompressionFraction },
-      arms: { bentThresholdDeg: this.detector.config.bentAngleDeg, observedMs: spanMs(s.armObservedMs), bothStraightMs: spanMs(s.armsStraightMs),
-        bothStraightFraction: s.armObservedMs ? s.armsStraightMs / s.armObservedMs : null,
+      pauses: { thresholdMs: 2000, count: pauses.length, totalMs: pauses.reduce((sum, p) => sum + p.durationMs, 0), intervals: pauses },
+      activity: { observedMs, unknownMs: Math.max(0, elapsed - observedMs), activeMs: s.activeMs,
+        chestCompressionFraction: elapsed ? s.activeMs / elapsed : null,
+        observedCompressionFraction: observedMs ? s.activeMs / observedMs : null },
+      arms: { bentThresholdDeg: this.detector.config.bentAngleDeg, observedMs: armObservedMs, bothStraightMs,
+        bothStraightFraction: armObservedMs ? bothStraightMs / armObservedMs : null,
         meanLeftDeg: s.meanLeftElbowDeg, meanRightDeg: s.meanRightElbowDeg },
     });
     this.finished = true; return { json, text: sessionText(json) };

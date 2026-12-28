@@ -125,6 +125,7 @@ export class LivePractice {
   private anchor = 0;
   private lastFrame = -1;
   private lastMediaMs = -Infinity;
+  private nextCameraSampleMs: number | null = null;
   private cameraMediaOrigin: number | null = null;
   private cameraSessionOrigin = 0;
   private lastCameraFrameAt = 0;
@@ -155,6 +156,7 @@ export class LivePractice {
       this.cameraSessionOrigin = this.offset;
       this.lastCameraFrameAt = this.offset;
       this.lastMediaMs = -Infinity;
+      this.nextCameraSampleMs = null;
       if (this.video.requestVideoFrameCallback) {
         this.cameraFrameRequest = this.video.requestVideoFrameCallback(this.cameraTick);
       }
@@ -186,10 +188,12 @@ export class LivePractice {
   private readCameraFrame(mediaTime: number, elapsed: number) {
     if (!this.video || !this.pose) return;
     const mediaMs = mediaTime * 1000;
-    const mediaDelta = mediaMs - this.lastMediaMs;
-    const restarted = this.cameraMediaOrigin === null && mediaDelta < 0;
+    const restarted = this.cameraMediaOrigin === null && mediaMs < this.lastMediaMs;
+    if (!restarted && mediaMs <= this.lastMediaMs) return;
+    const samplePeriodMs = 1000 / 30;
+    const sampleAt = this.nextCameraSampleMs ?? mediaMs;
     // A 30 Hz stream can alternate between 33,333 and 33,334 microseconds.
-    if (!restarted && mediaDelta < 1000 / 30 - 0.001) return;
+    if (mediaMs < sampleAt - 0.001) return;
     if (this.cameraMediaOrigin === null) {
       this.cameraMediaOrigin = mediaMs;
       this.cameraSessionOrigin = elapsed;
@@ -202,7 +206,13 @@ export class LivePractice {
     const result = this.pose.detectForVideo(this.video, performance.now());
     const landmarks = result.landmarks.length === 1 ? result.landmarks[0]! : [];
     const snapshot = this.session.addFrame({ timestampMs, landmarks });
+    if (snapshot.recentRateCpm !== null) {
+      // Microsecond frame rounding can put an exact boundary rate just outside the band.
+      snapshot.recentRateCpm = Math.round(snapshot.recentRateCpm * 1000) / 1000;
+    }
     this.lastMediaMs = mediaMs;
+    // Keep the grid independent of frame arrival, including when an input runs just above 30 Hz.
+    this.nextCameraSampleMs = sampleAt + (1 + Math.floor((mediaMs - sampleAt + 0.001) / samplePeriodMs)) * samplePeriodMs;
     this.lastFrame = timestampMs;
     this.lastCameraFrameAt = elapsed;
     this.publish(snapshot, landmarks, elapsed);
@@ -241,6 +251,7 @@ export class LivePractice {
           this.lastFrame = elapsed;
           this.lastCameraFrameAt = elapsed;
           this.cameraMediaOrigin = null;
+          this.nextCameraSampleMs = null;
           this.publish(snapshot, [], elapsed);
         }
       }

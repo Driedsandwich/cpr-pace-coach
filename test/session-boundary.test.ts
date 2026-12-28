@@ -32,3 +32,46 @@ it('reports exactly two minutes of unknown time without frames at a fractional o
   expect(json.completed).toBe(true);
   expect(json.activity.unknownMs).toBe(120000);
 });
+
+it.each([
+  { startTimeMs: 2 ** 45 - 117189.99609375, stepMs: 32 },
+  { startTimeMs: 2 ** 61, stepMs: 512 },
+])('preserves a partial pause when the absolute endpoint rounds down ($startTimeMs)', ({ startTimeMs, stepMs }) => {
+  const session = new PracticeSession({ startTimeMs, maxFrameGapMs: 600 });
+  const limit = startTimeMs + session.durationMs;
+  const pauseStart = limit - 2048;
+  const { landmarks } = synthesize({ durationMs: 1000 }).frames[0]!;
+  for (let timestampMs = pauseStart; timestampMs <= limit; timestampMs += stepMs) {
+    session.addFrame({ timestampMs, landmarks });
+  }
+
+  const { json } = session.finish();
+  expect(json.completed).toBe(true);
+  expect(json.durationMs).toBe(120000);
+  expect(json.pauses.intervals).toEqual([{
+    startMs: pauseStart - startTimeMs,
+    endMs: limit - startTimeMs,
+    durationMs: 2048,
+  }]);
+  expect(json.pauses.totalMs).toBe(2048);
+  expect(json.activity.observedMs).toBe(2048);
+  expect(json.activity.unknownMs).toBe(120000 - 2048);
+});
+
+it('keeps the straight-arm fraction consistent when the observed duration rounds up', () => {
+  const startTimeMs = 2 ** 61;
+  const session = new PracticeSession({ startTimeMs, maxFrameGapMs: 600 });
+  const durationMs = startTimeMs + session.durationMs - startTimeMs;
+  const { frames } = synthesize({
+    durationMs, fps: 1000 / 512,
+    pauses: [{ startMs: 0, endMs: durationMs }],
+    bent: [{ startMs: 0, endMs: durationMs / 2 }],
+  });
+  for (const frame of frames) session.addFrame({ ...frame, timestampMs: startTimeMs + frame.timestampMs });
+
+  const { json } = session.finish();
+  expect(json.completed).toBe(true);
+  expect(json.arms.observedMs).toBe(120000);
+  expect(json.arms.bothStraightMs).toBe(durationMs / 2);
+  expect(json.arms.bothStraightFraction).toBe(json.arms.bothStraightMs / json.arms.observedMs);
+});
