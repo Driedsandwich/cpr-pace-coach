@@ -50,6 +50,26 @@ export interface DetectorSnapshot {
 interface Span { start: number; end: number; events: Compression[] }
 interface Sample { t: number; y: number }
 const IDS = [11, 12, 13, 14, 15, 16];
+// A fractional clock origin can put an exact gap on either side of its limit.
+// Only absorb roundoff in the input timestamps, well below one microsecond.
+function gapMs(start: number, end: number, limit: number, minimum?: number): number {
+  const delta = end - start;
+  const tolerance = Math.min(1e-8, 2 * Number.EPSILON * end);
+  const distanceToLimit = Math.abs(delta - limit);
+  if (minimum !== undefined) {
+    const distanceToMinimum = Math.abs(delta - minimum);
+    if (distanceToMinimum <= tolerance && distanceToMinimum < distanceToLimit) return minimum;
+  }
+  return distanceToLimit <= tolerance ? limit : delta;
+}
+function rateCpm(interval: number | null): number | null {
+  if (interval === null) return null;
+  const rate = 60000 / interval;
+  // Apply the target band's numeric tolerance equally to events, live and overall rates.
+  if (Math.abs(rate - 100) <= 1e-8) return 100;
+  if (Math.abs(rate - 120) <= 1e-8) return 120;
+  return rate;
+}
 const noElbows = (): Elbows => ({ leftDeg: null, rightDeg: null, leftBent: null, rightBent: null });
 export function mean(values: readonly number[]): number | null {
   return values.length ? values.reduce((a, b) => a + b, 0) / values.length : null;
@@ -129,7 +149,7 @@ export class CompressionDetector {
       const nextAngles: Elbows = { leftDeg: left, rightDeg: right,
         leftBent: left === null ? null : left < c.bentAngleDeg,
         rightBent: right === null ? null : right < c.bentAngleDeg };
-      if (this.current && dt <= c.maxFrameGapMs) {
+      if (this.current && gapMs(this.current.end, t, c.maxFrameGapMs) <= c.maxFrameGapMs) {
         this.current.end = t;
         if (this.angles.leftDeg !== null && this.angles.rightDeg !== null && left !== null && right !== null) {
           this.armMs += dt;
@@ -175,13 +195,12 @@ export class CompressionDetector {
     const peak = this.extreme;
     this.direction = 'up'; this.extreme = { t, y: v };
     const previous = this.allEvents.at(-1);
-    if (peak.y - this.valley < c.minExcursion || (previous && peak.t - previous.timestampMs < c.minIntervalMs)) return null;
-    const priorInSpan = this.current!.events.at(-1);
-    const gap = priorInSpan ? peak.t - priorInSpan.timestampMs : null;
-    const interval = gap !== null && gap < c.pauseThresholdMs ? gap : null;
+    const gap = previous ? gapMs(previous.timestampMs, peak.t, c.pauseThresholdMs, c.minIntervalMs) : null;
+    if (peak.y - this.valley < c.minExcursion || (gap !== null && gap < c.minIntervalMs)) return null;
+    const interval = this.current!.events.length && gap !== null && gap < c.pauseThresholdMs ? gap : null;
     if (interval === null) this.recent = [];
     else { this.intervals.push(interval); this.recent.push(interval); if (this.recent.length > 4) this.recent.shift(); }
-    const event: Compression = { timestampMs: peak.t, detectedAtMs: t, intervalMs: interval, rateCpm: interval === null ? null : 60000 / interval };
+    const event: Compression = { timestampMs: peak.t, detectedAtMs: t, intervalMs: interval, rateCpm: rateCpm(interval) };
     this.current!.events.push(event); this.allEvents.push(event);
     return { ...event };
   }
@@ -194,7 +213,8 @@ export class CompressionDetector {
       observedMs += span.end - span.start;
       const bounds = [span.start, ...span.events.map(e => e.timestampMs), span.end];
       for (let i = 1; i < bounds.length; i++) {
-        const start = bounds[i - 1]!, end = bounds[i]!, duration = end - start;
+        const start = bounds[i - 1]!, end = bounds[i]!;
+        const duration = gapMs(start, end, this.config.pauseThresholdMs, this.config.minIntervalMs);
         if (duration >= this.config.pauseThresholdMs) pauses.push({ startMs: start, endMs: end, durationMs: duration,
           ongoing: span === this.current && end === span.end && endMs === span.end && i === bounds.length - 1 });
         else if (i > 1 && i < bounds.length - 1) activeMs += duration;
@@ -203,13 +223,13 @@ export class CompressionDetector {
     const duration = endMs - this.config.startTimeMs;
     const m = mean(this.intervals);
     const lastEvent = this.current?.events.at(-1);
-    const fresh = !!lastEvent && endMs - lastEvent.timestampMs < this.config.pauseThresholdMs && endMs - (this.lastTime ?? 0) <= this.config.maxFrameGapMs;
+    const stale = gapMs(this.lastTime ?? this.config.startTimeMs, endMs, this.config.maxFrameGapMs) > this.config.maxFrameGapMs;
+    const fresh = !!lastEvent && !stale && gapMs(lastEvent.timestampMs, endMs, this.config.pauseThresholdMs) < this.config.pauseThresholdMs;
     const recentMean = fresh && this.recent.length === 4 ? mean(this.recent) : null;
-    const stale = endMs - (this.lastTime ?? this.config.startTimeMs) > this.config.maxFrameGapMs;
     return {
       timestampMs: endMs, compression, compressionCount: this.allEvents.length,
-      recentRateCpm: recentMean === null ? null : 60000 / recentMean,
-      averageRateCpm: m === null ? null : 60000 / m, rhythmCv: coefficientOfVariation(this.intervals),
+      recentRateCpm: rateCpm(recentMean),
+      averageRateCpm: rateCpm(m), rhythmCv: coefficientOfVariation(this.intervals),
       recentRhythmCv: fresh ? coefficientOfVariation(this.recent) : null,
       missingLandmarks: this.missing || stale,
       missingIndices: stale ? [...IDS] : [...this.missingIds], invalidGeometry: this.badGeometry, elbows: stale ? noElbows() : { ...this.angles },

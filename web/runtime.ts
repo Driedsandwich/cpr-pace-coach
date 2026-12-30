@@ -201,15 +201,23 @@ export class LivePractice {
     // Measure motion on the video clock. Rendering and inference can run late.
     // Drop conversion noise at exact cadence boundaries, keeping microsecond precision.
     const mediaElapsed = Math.round((mediaMs - this.cameraMediaOrigin) * 1000) / 1000;
-    const timestampMs = Math.min(elapsed, this.cameraSessionOrigin + mediaElapsed);
+    // Cap on the same microsecond grid. A finer render clock can otherwise
+    // shorten an exact four-interval window by a fraction of a microsecond.
+    const runningMs = Math.round((elapsed - this.cameraSessionOrigin) * 1000) / 1000;
+    const frameMs = this.cameraSessionOrigin + Math.min(runningMs, mediaElapsed);
+    // Rounding a frame must never complete a session before the running clock.
+    const timestampMs = frameMs >= this.session.durationMs ? elapsed : frameMs;
     if (timestampMs <= this.lastFrame || timestampMs < 0) return;
+    // After a stall the first callback may be late. When the video catches
+    // up, keep this earlier mapping for later frames so their delivery
+    // delays do not become part of the measured rhythm.
+    if (runningMs < mediaElapsed) {
+      this.cameraMediaOrigin = mediaMs;
+      this.cameraSessionOrigin = timestampMs;
+    }
     const result = this.pose.detectForVideo(this.video, performance.now());
     const landmarks = result.landmarks.length === 1 ? result.landmarks[0]! : [];
     const snapshot = this.session.addFrame({ timestampMs, landmarks });
-    if (snapshot.recentRateCpm !== null) {
-      // Microsecond frame rounding can put an exact boundary rate just outside the band.
-      snapshot.recentRateCpm = Math.round(snapshot.recentRateCpm * 1000) / 1000;
-    }
     this.lastMediaMs = mediaMs;
     // Keep the grid independent of frame arrival, including when an input runs just above 30 Hz.
     this.nextCameraSampleMs = sampleAt + (1 + Math.floor((mediaMs - sampleAt + 0.001) / samplePeriodMs)) * samplePeriodMs;
@@ -281,7 +289,7 @@ export class LivePractice {
     if (this.offset > this.lastFrame && this.offset < 120000) {
       this.session.addFrame({ timestampMs: this.offset, landmarks: [] });
       this.lastFrame = this.offset;
-    } else if (this.offset === this.lastFrame) {
+    } else if (this.offset <= this.lastFrame) {
       this.session.detector.endObservation();
     }
   }

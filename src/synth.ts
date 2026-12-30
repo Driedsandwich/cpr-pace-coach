@@ -53,8 +53,9 @@ export function synthesize(options: SynthOptions = {}) {
   const inside = (t: number, ranges: TimeRange[]) => ranges.some(r => t >= r.startMs && t < r.endMs);
   const frames: PoseFrame[] = [];
   let cycleIndex = 0;
-  const count = Math.ceil(duration * fps / 1000);
-  for (let i = 0; i <= count; i++) {
+  // Stop at the emitted endpoint. Converting a grid-aligned duration back
+  // to a frame count can round it just above an integer.
+  for (let i = 0; ; i++) {
     const t = Math.min(duration, i * 1000 / fps);
     while (cycleIndex < cycles.length && cycles[cycleIndex]!.end < t) cycleIndex++;
     const cycle = cycles[cycleIndex];
@@ -78,6 +79,7 @@ export function synthesize(options: SynthOptions = {}) {
       landmarks[15]!.y += 0.12; landmarks[16]!.y += 0.12;
     }
     frames.push({ timestampMs: t, landmarks });
+    if (t === duration) break;
   }
   const peaks = cycles.map(c => c.peak);
   const intervals = peaks.slice(1).map((t, i) => t - peaks[i]!).filter(dt => dt < 2000);

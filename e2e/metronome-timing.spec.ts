@@ -2,20 +2,34 @@ import { test, expect } from "@playwright/test";
 
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => {
-    const beats: { time: number; now: number }[] = [];
+    const beats: { time: number; now: number; end: number }[] = [];
     Object.defineProperty(window, "AudioContext", { value: class {
       destination = {};
       readonly origin = performance.now();
-      get currentTime() { return (performance.now() - this.origin) / 1000; }
-      async resume() {}
-      async suspend() {}
+      private suspendedAt: number | undefined;
+      private suspendedMs = 0;
+      get currentTime() {
+        return ((this.suspendedAt ?? performance.now()) - this.origin - this.suspendedMs) / 1000;
+      }
+      async resume() {
+        if (this.suspendedAt !== undefined) {
+          this.suspendedMs += performance.now() - this.suspendedAt;
+          this.suspendedAt = undefined;
+        }
+      }
+      async suspend() { this.suspendedAt ??= performance.now(); }
       async close() {}
       createOscillator() {
+        const beat = { time: 0, now: 0, end: Infinity };
         return {
           frequency: { value: 0 },
           connect() {},
-          start: (time: number) => beats.push({ time, now: this.currentTime }),
-          stop() {},
+          start: (time: number) => {
+            beat.time = time;
+            beat.now = this.currentTime;
+            beats.push(beat);
+          },
+          stop: (time = this.currentTime) => { beat.end = time; },
         };
       }
       createGain() {
@@ -56,4 +70,46 @@ test("the metronome keeps a beat due exactly when the timer recovers", async ({ 
   expect(beats).toHaveLength(2);
   expect(beats[1]!.time).toBeGreaterThanOrEqual(beats[1]!.now);
   expect(beats[1]!.time).toBeCloseTo(12.05, 8);
+});
+
+for (const [action, stop, restart] of [["resuming practice", /^Pause$/, /^Resume$/], ["turning it back on", /Beat on/, /Beat off/]] as const) {
+  test(`the metronome cancels the pending beat before ${action}`, async ({ page }) => {
+    // The next beat is already scheduled at 595 ms. Keep the audio clock
+    // frozen while stopped, as it would be in a suspended AudioContext.
+    await page.clock.runFor(500);
+    await page.getByRole("button", { name: stop }).press("Enter");
+    await page.getByRole("button", { name: restart }).press("Enter");
+    await expect(page.getByRole("button", { name: stop })).toBeVisible();
+    await page.clock.runFor(700);
+    const starts = await page.evaluate(() => (
+      window as unknown as { beats: { time: number; end: number }[] }
+    ).beats.filter(b => b.time >= 0.5 && b.end > b.time).map(b => b.time));
+    expect(starts).toHaveLength(2);
+    expect(starts[1]! - starts[0]!).toBeCloseTo(60 / 110, 8);
+  });
+}
+
+test("hiding the tab clears the pending beat before an explicit resume", async ({ page }) => {
+  await page.clock.runFor(2175);
+  await page.evaluate(() => {
+    Object.defineProperty(document, "hidden", { value: true, configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  const resume = page.getByRole("button", { name: "Resume", exact: true });
+  await expect(resume).toBeVisible();
+  await page.clock.runFor(2750);
+  await page.evaluate(() => {
+    Object.defineProperty(document, "hidden", { value: false, configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await expect(resume).toBeVisible();
+  await resume.press("Enter");
+  await expect(page.getByRole("button", { name: "Pause", exact: true })).toBeVisible();
+  await page.clock.runFor(650);
+
+  const starts = await page.evaluate(() => (
+    window as unknown as { beats: { time: number; end: number }[] }
+  ).beats.filter(beat => beat.time >= 2.175 && beat.end > beat.time).map(beat => beat.time));
+  expect(starts).toHaveLength(2);
+  expect(starts[1]! - starts[0]!).toBeCloseTo(60 / 110, 8);
 });
