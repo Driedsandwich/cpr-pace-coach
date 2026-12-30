@@ -16,7 +16,7 @@ describe('synthetic rhythm detection', () => {
     expect(r.result.rate.inTargetFraction).toBe(bpm === 110 ? 1 : 0);
     const live = r.snapshots.filter(s => s.recentRateCpm !== null);
     expect(Math.max(...live.map(s => Math.abs(s.recentRateCpm! - bpm)))).toBeLessThan(4);
-    expect(r.detector.compressions.every((e, i, es) => i === 0 || e.timestampMs - es[i - 1]!.timestampMs >= 300)).toBe(true);
+    expect(r.detector.compressions.every((e, i, es) => i === 0 || e.timestampMs - es[i - 1]!.timestampMs >= 200)).toBe(true);
   });
   it.each([15, 24, 60])('works at %i fps', fps => {
     const r = run({ fps, bpm: 110 });

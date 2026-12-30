@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 
-test("camera practice keeps receiving decoded frames after leaving setup", async ({ page }) => {
+for (const [bpm, status] of [[110, "On target"], [240, "Above target"]] as const) test(`camera practice at ${bpm} /min reads ${status} after leaving setup`, async ({ page }) => {
   await page.route(
     "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task",
     (route) => route.fulfill({
@@ -16,7 +16,7 @@ test("camera practice keeps receiving decoded frames after leaving setup", async
       export const PoseLandmarker = { createFromOptions: async () => ({
         close() {},
         detectForVideo(video) {
-          const wristY = 0.61 + 0.03 * (1 - Math.cos(2 * Math.PI * video.currentTime * 110 / 60));
+          const wristY = 0.61 + 0.03 * (1 - Math.cos(2 * Math.PI * video.currentTime * ${bpm} / 60));
           const points = [];
           for (let side = 0; side < 2; side++) {
             const x = 0.4 + side * 0.2;
@@ -35,10 +35,10 @@ test("camera practice keeps receiving decoded frames after leaving setup", async
   await page.getByRole("button", { name: "Enable camera" }).click();
   await page.getByRole("checkbox").check();
   await page.getByRole("button", { name: "Begin 2-minute practice" }).click();
-  await expect(page.locator(".rate-status")).toHaveText("On target", { timeout: 15000 });
+  await expect(page.locator(".rate-status")).toHaveText(status, { timeout: 15000 });
   const value = Number(await page.locator(".gauge-reading strong").textContent());
-  expect(value).toBeGreaterThan(100);
-  expect(value).toBeLessThan(120);
+  expect(value).toBeGreaterThan(bpm - 10);
+  expect(value).toBeLessThan(bpm + 10);
   await page.getByRole("button", { name: "End practice" }).click();
   await expect(page.getByText("Ended early", { exact: true })).toBeVisible();
 });
