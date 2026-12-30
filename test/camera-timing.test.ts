@@ -65,3 +65,65 @@ it.each([
     expect(pose.detectForVideo).toHaveBeenCalledTimes(frames.length);
   }
 });
+
+it.each([499999, 600001])('keeps a measured %i microsecond period outside the target', (periodUs) => {
+  let now = 0;
+  let render: FrameRequestCallback;
+  vi.spyOn(performance, 'now').mockImplementation(() => now);
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { render = callback; return 1; });
+  vi.stubGlobal('cancelAnimationFrame', () => {});
+  const video = { readyState: 2, videoWidth: 480, videoHeight: 480, currentTime: 0 };
+  const { frames } = synthesize({ durationMs: 3000, bpm: 120, fps: 20 });
+  let points = frames[0]!.landmarks;
+  const pose = { detectForVideo: () => ({ landmarks: [points] }) };
+  const cues = new Set<string>();
+  const practice = new LivePractice(
+    'camera', video as unknown as HTMLVideoElement, pose as unknown as PoseLandmarker,
+    ({ snapshot }) => { if (snapshot?.recentRateCpm != null) cues.add(coachingCue(snapshot)); },
+    vi.fn(), vi.fn(),
+  );
+  practice.start();
+  for (const [i, frame] of frames.entries()) {
+    points = frame.landmarks;
+    const us = Math.round(i * periodUs / 10);
+    video.currentTime = us / 1e6;
+    now = us / 1000 + 5;
+    render!(now);
+  }
+  practice.dispose();
+  expect(cues).toEqual(new Set([periodUs < 500000 ? 'Slow down a little' : 'Push faster']));
+});
+
+it('keeps the video interval when frames catch up after a camera stall', () => {
+  let now = 0;
+  let render: FrameRequestCallback;
+  vi.spyOn(performance, 'now').mockImplementation(() => now);
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { render = callback; return 1; });
+  vi.stubGlobal('cancelAnimationFrame', () => {});
+  const video = { readyState: 0, videoWidth: 480, videoHeight: 480, currentTime: 0 };
+  const rest = synthesize({ durationMs: 1 }).frames[0]!.landmarks;
+  const down = rest.map((p, i) => i === 15 || i === 16 ? { ...p, y: p.y + 0.1 } : p);
+  let points = rest;
+  const pose = { detectForVideo: () => ({ landmarks: [points] }) };
+  const end = vi.fn();
+  const practice = new LivePractice(
+    'camera', video as unknown as HTMLVideoElement, pose as unknown as PoseLandmarker,
+    vi.fn(), end, message => { throw Error(message); },
+  );
+  practice.start();
+  now = 300;
+  render!(now);
+  video.readyState = 2;
+  // Delivery is late on the first frame and the second peak only.
+  for (const t of [0, 50, 100, 150, 200, 449, 599, 649, 699]) {
+    points = [50, 100, 449, 599].includes(t) ? down : rest;
+    video.currentTime = (400 + t) / 1000;
+    now = 400 + t + (t === 0 || t === 649 ? 8 : 0);
+    render!(now);
+  }
+  practice.finish();
+  const result = end.mock.calls[0]![0].session;
+  expect(result.compressionCount).toBe(2);
+  expect(result.rate.inTargetCount).toBe(0);
+  expect(result.rate.averageCpm).toBeCloseTo(60000 / 499, 9);
+});

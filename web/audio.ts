@@ -27,6 +27,7 @@ export function useAudio(running: boolean, cue: string) {
     const ctx = context.current;
     const period = 60 / 110;
     let next = ctx.currentTime + 0.05;
+    let lastBeat: OscillatorNode | undefined;
     const schedule = () => {
       const now = ctx.currentTime;
       // After a timer stall, start at the next beat on the original grid.
@@ -46,6 +47,7 @@ export function useAudio(running: boolean, cue: string) {
         gain.connect(ctx.destination);
         oscillator.start(next);
         oscillator.stop(next + 0.05);
+        lastBeat = oscillator;
         next += period;
       }
     };
@@ -53,6 +55,8 @@ export function useAudio(running: boolean, cue: string) {
     const timer = window.setInterval(schedule, 25);
     return () => {
       clearInterval(timer);
+      // The lookahead is shorter than one beat. Cancel it before the audio clock freezes.
+      lastBeat?.stop();
       void ctx.suspend();
     };
   }, [metronome, running]);

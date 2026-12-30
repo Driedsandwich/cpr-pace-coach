@@ -36,8 +36,9 @@ export class PracticeSession {
     let elapsed = rawElapsed;
     if (endMs === limit && endMs !== start) elapsed = this.durationMs;
     else if (rawElapsed === this.durationMs) elapsed -= limit - endMs;
-    const s = this.detector.snapshot(endMs), intervals = this.detector.validIntervalsMs;
-    const inTarget = intervals.filter(dt => 60000 / dt >= 100 - 1e-8 && 60000 / dt <= 120 + 1e-8).length;
+    const s = this.detector.snapshot(endMs);
+    const rates = this.detector.compressions.flatMap(e => e.rateCpm === null ? [] : [e.rateCpm]);
+    const inTarget = rates.filter(rate => rate >= 100 && rate <= 120).length;
     // Keep totals covering the entire session on the same timebase as durationMs.
     const spanMs = (ms: number) => ms === rawElapsed ? elapsed : ms;
     const observedMs = spanMs(s.observedMs);
@@ -45,18 +46,37 @@ export class PracticeSession {
     const pauses = s.pauses.map(p => ({
       startMs: p.startMs - start,
       // Preserve the measured length of a partial pause when the session endpoint rounds.
-      endMs: p.startMs === start && p.endMs === endMs ? elapsed : Math.min(p.endMs - start, elapsed),
+      endMs: p.startMs === start && p.endMs === endMs ? elapsed : p.endMs - start,
       durationMs: spanMs(p.durationMs),
     }));
+    let activeMs = s.activeMs;
+    if (rawElapsed > elapsed) {
+      // Fit the trailing pauses backwards from the rounded endpoint. Only shorten
+      // a pause if the measured intervals would exceed the entire observed time.
+      let boundary = elapsed;
+      let excess = Math.max(0, pauses.reduce((sum, p) => sum + p.durationMs, s.activeMs) - observedMs);
+      for (let i = pauses.length - 1; i >= 0; i--) {
+        const p = pauses[i]!;
+        if (p.endMs <= boundary && excess === 0) break;
+        const trim = Math.min(excess, p.durationMs - this.detector.config.pauseThresholdMs);
+        excess -= trim;
+        p.durationMs -= trim;
+        p.endMs = Math.min(p.endMs, boundary);
+        p.startMs = p.endMs - p.durationMs;
+        boundary = p.startMs;
+      }
+      // If all pauses are at the threshold, the remainder belongs to active time.
+      activeMs -= excess;
+    }
     const json = parseSessionResult({
       schemaVersion: '1.0', purpose: 'practice-only', plannedDurationMs: this.durationMs,
       durationMs: elapsed, completed: elapsed === this.durationMs, compressionCount: s.compressionCount,
-      rate: { targetMinCpm: 100, targetMaxCpm: 120, evaluableCount: intervals.length, inTargetCount: inTarget,
-        inTargetFraction: intervals.length ? inTarget / intervals.length : null, averageCpm: s.averageRateCpm, rhythmCv: s.rhythmCv },
+      rate: { targetMinCpm: 100, targetMaxCpm: 120, evaluableCount: rates.length, inTargetCount: inTarget,
+        inTargetFraction: rates.length ? inTarget / rates.length : null, averageCpm: s.averageRateCpm, rhythmCv: s.rhythmCv },
       pauses: { thresholdMs: 2000, count: pauses.length, totalMs: pauses.reduce((sum, p) => sum + p.durationMs, 0), intervals: pauses },
-      activity: { observedMs, unknownMs: Math.max(0, elapsed - observedMs), activeMs: s.activeMs,
-        chestCompressionFraction: elapsed ? s.activeMs / elapsed : null,
-        observedCompressionFraction: observedMs ? s.activeMs / observedMs : null },
+      activity: { observedMs, unknownMs: Math.max(0, elapsed - observedMs), activeMs,
+        chestCompressionFraction: elapsed ? activeMs / elapsed : null,
+        observedCompressionFraction: observedMs ? activeMs / observedMs : null },
       arms: { bentThresholdDeg: this.detector.config.bentAngleDeg, observedMs: armObservedMs, bothStraightMs,
         bothStraightFraction: armObservedMs ? bothStraightMs / armObservedMs : null,
         meanLeftDeg: s.meanLeftElbowDeg, meanRightDeg: s.meanRightElbowDeg },

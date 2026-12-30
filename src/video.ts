@@ -41,15 +41,18 @@ export async function analyzeVideoFile(file: File, pose: PoseLandmarker, options
     await waitFor(video, 'loadeddata', timeout, options.signal, () => { video.src = url; video.load(); });
     video.pause();
     if (!Number.isFinite(video.duration) || video.duration <= 0 || !video.videoWidth || !video.videoHeight) throw new Error('Video must have finite duration and nonzero dimensions');
-    const endMs = Math.min(120000, video.duration * 1000);
+    const endSeconds = Math.min(120, video.duration);
     const session = new PracticeSession({ ...options.detector, aspectRatio: video.videoWidth / video.videoHeight, startTimeMs: 0 });
-    for (let index = 0; index * 1000 / fps < endMs; index++) {
+    // Compare the seek grid to the file duration in seconds. Converting
+    // separately to milliseconds can include the endpoint as another frame.
+    for (let index = 0; index / fps < endSeconds; index++) {
       options.signal?.throwIfAborted();
-      const t = index * 1000 / fps;
-      if (Math.abs(video.currentTime - t / 1000) > 1e-7) {
-        await waitFor(video, 'seeked', timeout, options.signal, () => { video.currentTime = t / 1000; });
+      const seconds = index / fps;
+      if (Math.abs(video.currentTime - seconds) > 1e-7) {
+        await waitFor(video, 'seeked', timeout, options.signal, () => { video.currentTime = seconds; });
       }
       if (video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) throw new Error('No decoded frame after seeking');
+      const t = seconds * 1000;
       const result = pose.detectForVideo(video, t);
       // More than one body is ambiguous: mark this frame unavailable.
       const landmarks = result.landmarks.length === 1 ? result.landmarks[0]! : [];
@@ -58,7 +61,7 @@ export async function analyzeVideoFile(file: File, pose: PoseLandmarker, options
       // Yield between synchronous inference calls so cancellation/UI work can run.
       await new Promise<void>(resolve => setTimeout(resolve, 0));
     }
-    return session.finish(endMs);
+    return session.finish(endSeconds * 1000);
   } finally {
     video.pause(); video.removeAttribute('src'); video.load(); URL.revokeObjectURL(url);
   }
