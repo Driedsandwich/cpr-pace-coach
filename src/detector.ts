@@ -17,7 +17,7 @@ export interface DetectorConfig {
 }
 export const DEFAULT_CONFIG: Readonly<DetectorConfig> = Object.freeze({
   startTimeMs: 0, aspectRatio: 1, minVisibility: 0.6, minShoulderWidth: 0.04,
-  smoothingMs: 45, minExcursion: 0.10, reversal: 0.025, minIntervalMs: 300,
+  smoothingMs: 45, minExcursion: 0.10, reversal: 0.025, minIntervalMs: 200,
   pauseThresholdMs: 2000, maxFrameGapMs: 250, bentAngleDeg: 160,
 });
 export interface Compression { timestampMs: number; detectedAtMs: number; intervalMs: number | null; rateCpm: number | null }
